@@ -1,0 +1,16 @@
+# Dependencias de Gestos Hyprland (instalar con ./instalar.sh)
+#
+# MediaPipe se instala aparte con --no-deps (ver instalar.sh) porque:
+#   * las versiones 1.x terminan con SIGKILL al crear el HandLandmarker en este
+#     sistema (LiteRT); 0.10.35 funciona correctamente en CPU.
+#   * declara opencv-contrib-python (con Qt propio), que choca con PySide6.
+#     Se usa en su lugar opencv-python-headless, que provee el mismo módulo cv2.
+numpy>=2.0
+opencv-python-headless>=4.9
+PySide6-Essentials>=6.6
+absl-py
+certifi
+flatbuffers>=2.0
+matplotlib
+sounddevice~=0.5
+pytest>=8

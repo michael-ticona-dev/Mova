@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# Modelo descargable con instalar.sh
+models/*.task
+# Nunca versionar capturas (la app no guarda imágenes, pero por si acaso)
+*.png
+*.jpg
+*.mp4
+!assets/*.svg
