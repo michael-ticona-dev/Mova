@@ -24,6 +24,9 @@ from .hyprland import ErrorHyprland, HyprlandIPC, calcular_workspace_destino
 log = logging.getLogger(__name__)
 
 _NADA = object()   # «no hay acción pendiente» (None es el centinela de parada)
+# Un clic que tarda en salir ya no cae donde el usuario apuntaba: se descarta antes.
+CADUCIDAD_S = 1.5
+CADUCIDAD_CLIC_S = 0.4
 
 
 class TipoAccion(str, Enum):
@@ -34,6 +37,7 @@ class TipoAccion(str, Enum):
     PESTANA_SIGUIENTE = "PESTAÑA SIGUIENTE"
     PESTANA_ANTERIOR = "PESTAÑA ANTERIOR"
     CONFIRMAR = "CONFIRMAR"
+    CLIC_IZQUIERDO = "CLIC IZQUIERDO"
     PAUSAR = "PAUSAR GESTOS"
     REANUDAR = "REANUDAR GESTOS"
     # Control interno (no toca el escritorio): el procesador lo atiende EN EL
@@ -61,8 +65,12 @@ class Resultado:
 
 class Ejecutor:
     def __init__(self, cfg: ConfigAcciones, al_terminar: Callable[[Resultado], None] | None = None,
-                 ipc: HyprlandIPC | None = None, ydotool: Ydotool | None = None):
+                 ipc: HyprlandIPC | None = None, ydotool: Ydotool | None = None,
+                 clic: Callable[[], str] | None = None):
+        """`clic`: hace un clic izquierdo y devuelve por qué vía (p. ej. el
+        dispositivo uinput propio); si es None o falla, se usa ydotool."""
         self.cfg = cfg
+        self._clic = clic
         self.al_terminar = al_terminar
         self.ipc = ipc or HyprlandIPC()
         self.ydotool = ydotool or Ydotool(cfg.ydotool_socket)
@@ -125,7 +133,8 @@ class Ejecutor:
                 return
             accion, pendiente = self._fusionar_scroll(accion)
             # Acciones viejas (la cola se atascó) ya no reflejan la intención del usuario.
-            if time.monotonic() - accion.t > 1.5:
+            caducidad = CADUCIDAD_CLIC_S if accion.tipo == TipoAccion.CLIC_IZQUIERDO else CADUCIDAD_S
+            if time.monotonic() - accion.t > caducidad:
                 self._notificar(Resultado(accion, "RECHAZADO", "acción caducada"))
                 continue
             r = self.ejecutar(accion)
@@ -178,6 +187,8 @@ class Ejecutor:
             if a.tipo in (TipoAccion.PESTANA_SIGUIENTE, TipoAccion.PESTANA_ANTERIOR):
                 via = self.firefox.cambiar_pestana(a.tipo == TipoAccion.PESTANA_SIGUIENTE)
                 return Resultado(a, "EJECUTADO", via)
+            if a.tipo == TipoAccion.CLIC_IZQUIERDO:
+                return Resultado(a, "EJECUTADO", self._clic_izquierdo())
             if a.tipo == TipoAccion.CONFIRMAR:
                 if self.cfg.notificar_confirmacion:
                     self.ipc.notificar("Gestos: confirmado", 1200)
@@ -190,6 +201,16 @@ class Ejecutor:
             log.exception("Fallo inesperado ejecutando %s", a.tipo)
             return Resultado(a, "ERROR", repr(e))
         return Resultado(a, "RECHAZADO", "sin implementación")
+
+    def _clic_izquierdo(self) -> str:
+        """En la posición actual del cursor (no se mueve)."""
+        if self._clic is not None:
+            try:
+                return self._clic()
+            except Exception as e:
+                log.debug("clic por uinput: %s; se usa ydotool", e)
+        self.ydotool.clic_izquierdo()
+        return "ydotool"
 
     def _workspace(self, a: Accion, paso: int) -> Resultado:
         wa = self.ipc.workspace_activo()

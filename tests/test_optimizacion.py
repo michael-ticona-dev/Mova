@@ -85,7 +85,7 @@ def test_indice_y_pulgar_claramente_fuera_se_identifican_ambos(abd, pose):
     m = mano_de(forma_con_pulgar(abd), **pose)
     g, d = clasificar(m.puntos, m.mundo)
     assert d.nombres == ["pulgar", "índice"]
-    assert g == Gesto.OTRO                     # «pistola»: no es el puntero
+    assert g == Gesto.INDICE                   # «L»: puntero listo para el clic de pinza
 
 
 def test_pulgar_recto_pegado_al_indice_no_cuenta_como_extendido():
@@ -103,18 +103,12 @@ def test_pulgar_cruzando_la_palma_tiene_abduccion_negativa():
     assert abd < 0
 
 
-def test_puntero_en_marcha_tolera_un_titubeo_del_pulgar():
-    """Histéresis del gesto: con el puntero ya reconocido, un pulgar en la
-    zona límite (40°) no lo convierte en «pistola»; desde cero sí lo sería."""
+def test_el_pulgar_nunca_corta_el_puntero():
+    """Con el índice levantado, mover el pulgar (recogido, a medias o en «L»)
+    no cambia el gesto: el puntero sigue y la «L» queda lista para el clic."""
     a = AnalizadorPostura()
-    for _ in range(3):
-        assert a.analizar(mano_de(forma_con_pulgar(10)))[0] == Gesto.INDICE
-    limite = mano_de(forma_con_pulgar(40, flex_ip=30))      # puntuación ~0.73
-    assert a.analizar(limite)[0] == Gesto.INDICE
-    nuevo = AnalizadorPostura()
-    assert nuevo.analizar(limite)[0] == Gesto.OTRO
-    # Pulgar claramente fuera: sí cambia, también con el puntero en marcha.
-    assert a.analizar(mano_de(forma_con_pulgar(80)))[0] == Gesto.OTRO
+    for abd, flex_ip in ((10, 0), (40, 30), (80, 0), (40, 30), (10, 0)):
+        assert a.analizar(mano_de(forma_con_pulgar(abd, flex_ip=flex_ip)))[0] == Gesto.INDICE, abd
 
 
 def test_pulgar_arriba_y_puno_se_conservan():

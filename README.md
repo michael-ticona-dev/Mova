@@ -26,7 +26,8 @@ detiene el reconocimiento, se libera la cámara y el proceso termina.
 | Mano plana (5 dedos) | bajar (Y positivo) y mantener | Scroll continuo hacia **arriba** |
 | Dos dedos (índice + medio, resto doblados) | deslizar ← (X negativo) | Pestaña siguiente de Firefox (Ctrl+Tab) |
 | Dos dedos (índice + medio, resto doblados) | deslizar → (X positivo) | Pestaña anterior de Firefox (Ctrl+Shift+Tab) |
-| Un dedo (solo el índice; pulgar, medio, anular y meñique doblados) | mover la punta | **Mueve el puntero** (solo mover: sin clics ni arrastre) |
+| Índice (medio, anular y meñique doblados; pulgar libre) | mover la punta | **Mueve el puntero** |
+| Índice + pulgar en «L» (medio, anular y meñique doblados) | juntar las puntas | **Clic izquierdo** (uno por unión; el puntero sigue al índice) |
 | **Puño cerrado** | — | **BLOQUEO TOTAL** inmediato mientras se mantiene (prioridad sobre todo) |
 | Puño mantenido ~0,7 s (opcional, `gestos.pausa_puno`) | — | Pausa persistente hasta mostrar la mano abierta quieta ~0,9 s |
 | Pulgar arriba mantenido ~0,6 s | — | Confirmación (notificación de Hyprland) |
@@ -42,7 +43,7 @@ Cada acción pertenece a un único estado y el motor descarta cualquier otra
 | SIN MANO | ninguna |
 | INCIERTO | ninguna (lectura dudosa, mano tapada o cortada por el borde) |
 | PUÑO — BLOQUEADO | ninguna; al entrar cancela las acciones pendientes y para el puntero y el scroll **en el acto** |
-| UN DEDO — PUNTERO | solo mover el puntero |
+| UN DEDO — PUNTERO | mover el puntero y, juntando índice y pulgar, clic izquierdo |
 | DOS DEDOS — PESTAÑAS | solo Ctrl+Tab / Ctrl+Shift+Tab (horizontal, solo si Firefox está enfocado) |
 | MANO ABIERTA — WORKSPACES Y SCROLL | workspaces (horizontal) y scroll (vertical) |
 | PULGAR ARRIBA | solo confirmar |
@@ -60,10 +61,8 @@ falta una postura **estable** distinta del puño y después volver a activarse
   `puntero.area_*` (la calibración la ajusta a tu recorrido) se mapea a la
   pantalla completa del monitor enfocado, recortada siempre a sus límites.
 - Solo se activa cuando el clasificador confirma el gesto (postura estable) y
-  la mano está activada. Con el pulgar **claramente** fuera ("pistola", "L")
-  no es el gesto; un pulgar relajado, pegado al índice o ligeramente separado
-  no cuenta (ver «El pulgar» más abajo). Con el puntero ya en marcha se exige
-  aún más para pasar a "pistola" (histéresis del gesto).
+  la mano está activada. El pulgar no cuenta: recogido, relajado o en «L» el
+  gesto es el mismo (la «L» es la postura del clic de pinza).
 - **Filtrado:** filtro One Euro adaptativo sobre la punta (en reposo corta el
   temblor; en movimiento rápido apenas retrasa), más una zona muerta
   "pegajosa" (`zona_muerta_px`) que deja el cursor quieto cuando el dedo vibra.
@@ -85,6 +84,56 @@ falta una postura **estable** distinta del puño y después volver a activarse
   termina el recorrido suavemente en vez de pararse en seco.
 - Se envía a Hyprland por IPC (`hl.dsp.cursor.move`, ~0,05 ms), solo cuando
   cambia el píxel.
+
+### Clic de pinza: índice + pulgar (`src/clic.py`)
+
+Con el puntero activo, junta la punta del índice (landmark 8) con la del
+pulgar (4) como si pulsaras el botón de un ratón invisible: **un clic
+izquierdo** donde esté el cursor.
+
+| Acción | Resultado |
+|---|---|
+| Índice solo | mover el cursor |
+| Índice + pulgar separados («L») | mover el cursor, sin clic |
+| Juntar las puntas | 1 clic izquierdo |
+| Mantenerlas juntas (segundos) | nada más |
+| Separar y volver a juntar | otro clic (N uniones = N clics) |
+
+Máquina de estados (`src/clic.py`, visible en la fila «CLIC» del diagnóstico):
+
+1. **READY**: puntas separadas con el pulgar fuera (línea gris entre las puntas).
+2. **PINCH_DETECTED**: puntas juntas; tras `clic.confirmacion_ms` (30 ms, ~2 fotogramas) registra **un** clic (destello ámbar).
+3. **PINCH_HELD**: siguen juntas; no se repite.
+4. **RELEASED**: separadas; tras `clic.liberacion_ms` se rearma y vuelve a **READY**.
+5. Nueva unión: otro clic (como mínimo `clic.cooldown_ms` después del anterior).
+
+- **Distancia normalizada:** distancia 3D entre las puntas (landmarks del mundo)
+  dividida por la longitud de la palma (muñeca → nudillo medio). Vale igual
+  cerca o lejos de la cámara y con la mano girada; nunca son píxeles.
+- **Histéresis:** juntas por debajo de `clic.umbral_cierre` (0,30 palmas);
+  para rearmar hay que separarlas por encima de `clic.umbral_apertura` (0,45).
+  Entre ambos no cambia nada, así el temblor en el límite no hace clics.
+- **Solo con la postura correcta:** medio, anular y meñique claramente
+  doblados. Hay que armar el gesto viéndolo abierto con el pulgar fuera:
+  llegar con las puntas ya juntas, o apuntar con el pulgar recogido, no hace
+  clic. Una lectura dudosa cancela la confirmación en curso pero no rearma.
+- **El índice curvado al pellizcar no rompe la postura:** con las puntas
+  juntas, la punta del índice lejos de la palma y el índice claramente más
+  extendido que los otros tres, sigue siendo el puntero (no INCIERTA ni PUÑO;
+  un puño flojo no cumple esas condiciones).
+- **El clic no cambia las coordenadas del cursor:** al juntar las puntas el
+  índice se curva y su punta baja (en simulación, ~80 px de cursor). Con el
+  clic armado, al acercar las puntas por debajo de `clic.distancia_anclaje`
+  (0,75 palmas) el cursor pasa gradualmente de seguir la punta a seguir el
+  **nudillo** del índice (landmark 5) con el desfase de la punta recta; del
+  todo al llegar a `umbral_apertura`. Curvar el dedo ya no lo mueve (≤ 3 px,
+  dentro de la zona muerta), pero mover la mano sí: nunca se congela. El peso
+  depende solo de la distancia entre puntas en cada fotograma, así que al
+  separar los dedos vuelve al mismo punto, sin acumular desfase entre clics.
+- Se envía por el dispositivo uinput propio (pulsar + soltar, ~1 ms, sin
+  procesos) y, si no está disponible, con `ydotool click 0xC0`. Un clic que
+  no pudo salir en 0,4 s se descarta (ya no caería donde apuntabas).
+- Se desactiva con `gestos.clic_pinza` o la casilla de la interfaz.
 
 ### Una sola persona, una sola mano (`src/seleccion.py`)
 
@@ -217,7 +266,7 @@ marcadas). Se ajusta desde el panel lateral y el cambio se ve en el acto.
   - y es razonablemente **recto** (ángulos MCP/IP o, si el ruido de profundidad los estropea, la relación cuerda/longitud), que solo matiza.
 
   Reconoce el pulgar vertical («pulgar arriba»), lateral («L»), separado hacia la cámara y el **pulgar natural de la mano abierta**. La lógica anterior fallaba justo ahí (diciembre de 2026, medido con manos sintéticas de proporciones reales): el pulgar natural de la mano abierta puntuaba 0,00 porque su base ya está desplazada hacia fuera y su ángulo con el índice es pequeño (~15°), y el pulgar separado hacia la cámara, 0,00-0,44.
-- **«Levantado» no es lo mismo que «pistola».** Que el pulgar esté levantado no corta el puntero: el gesto índice frente a «pistola»/«L» se decide con una medida aparte y estricta (`puntuar_pulgar_fuera`, la de antes: separado **y** con un ángulo claro respecto al índice). Con el índice y el pulgar natural, el panel muestra el pulgar levantado pero el gesto sigue siendo **UN DEDO → PUNTERO**.
+- **El pulgar nunca corta el puntero.** Con el índice, el pulgar recogido, natural o en «L» da el mismo gesto (**UN DEDO → PUNTERO**); la «L» es además la postura del clic de pinza. La medida estricta `puntuar_pulgar_fuera` (separado **y** con un ángulo claro respecto al índice) solo se usa con `deteccion.exigir_pulgar` y en el diagnóstico.
 - **Histéresis por dedo**: el umbral para pasar a extendido (0,60) es distinto del de volver a doblado (0,40), así que un dedo en el límite no parpadea entre 2 y 5 dedos.
 - **Mano INCIERTA = ninguna acción**: lecturas dudosas, mano cortada por el borde (menos del 85 % de los landmarks dentro de la imagen) o demasiado pequeña.
 - **Orientación estimada** a partir de la normal de la palma: frontal, girada o de costado, palma o dorso, inclinación y cabeceo.
@@ -261,6 +310,7 @@ python main.py --diagnostico
 | Workspaces | IPC directo al socket de Hyprland: `hl.dsp.focus({ workspace = N })` |
 | Pestañas de Firefox | Se comprueba por IPC que la ventana activa es Firefox y luego `hl.dsp.send_shortcut({ mods, key, window = "address:…" })`. El atajo va dirigido **a esa ventana concreta**, nunca a otra aplicación. Si falla, se usa ydotool tras volver a comprobar el foco. |
 | Puntero | IPC directo: `hl.dsp.cursor.move({ x, y })`, coordenadas globales del layout |
+| Clic izquierdo | Botón del mismo dispositivo uinput propio (pulsar + soltar); si no, `ydotool click 0xC0` |
 | Scroll | Rueda de alta resolución con un dispositivo uinput propio (mientras la app está abierta); si no, `ydotool mousemove --wheel` |
 
 Los workspaces solo se recorren entre los **existentes** del monitor actual,
@@ -434,7 +484,8 @@ miden en *palmas*.
 | `movimiento` | `sensibilidad_horizontal`, `sensibilidad_vertical`, `umbral_desplazamiento`, `velocidad_minima`, `duracion_maxima_ms`, `relacion_eje`, `velocidad_reposo`, `tiempo_reposo_ms`, `cooldown_ms`, `radio_neutral`, `tiempo_reanclaje_ms` |
 | `scroll` | `modo` (`joystick` continuo / `gesto` un golpe por deslizamiento), `velocidad` (velocidad **máxima**, clics/s), `zona_muerta`, `rango`, `curva`, `retardo_inicio_ms`, `histeresis`, `aceleracion`, `desaceleracion`, `alta_resolucion`, `clics_por_gesto`, `invertir`. La sensibilidad del scroll es `movimiento.sensibilidad_vertical` |
 | `puntero` | `area_x_min/max`, `area_y_min/max`, `sensibilidad`, `suavizado_ms`, `zona_muerta_px`, `velocidad_maxima`, `aceleracion`, `filtro_min_cutoff`, `filtro_beta`, `frecuencia_hz`, `prediccion` (seguimiento de velocidad, 0..1), `invertir_x` |
-| `gestos` | `workspaces`, `scroll`, `pestanas_firefox`, `puntero`, `pausa_puno` (desactivado: el puño es bloqueo mientras se mantiene), `confirmacion_pulgar` |
+| `gestos` | `workspaces`, `scroll`, `pestanas_firefox`, `puntero`, `clic_pinza`, `pausa_puno` (desactivado: el puño es bloqueo mientras se mantiene), `confirmacion_pulgar` |
+| `clic` | `umbral_cierre`, `umbral_apertura` (palmas; histéresis), `confirmacion_ms`, `liberacion_ms`, `cooldown_ms`, `distancia_anclaje` |
 | `calibracion` | `fecha` y medidas de la última calibración (solo registro) |
 | `acciones` | `ejecutar`, `clases_firefox`, `workspace_ciclico`, `workspace_crear_nuevos`, `workspace_maximo`, `notificar_confirmacion`, `ydotool_socket` |
 | `interfaz` | `mostrar_landmarks`, `mostrar_guias`, `ancho_vista` (ancho máximo del vídeo mostrado; 0 = sin límite; se ajusta además al tamaño de la ventana) |
@@ -470,7 +521,8 @@ src/ejes.py             coordenadas X/Y normalizadas, desplazamiento, cuadrantes
 src/seleccion.py        una sola mano por sesión (continuidad, lado fijado, recuperación)
 src/puntero.py          índice -> objetivo en pantalla (One Euro, zona muerta, área, límites)
 src/salida_continua.py  puntero y scroll a 120 Hz (muelle amortiguado, rampas)
-src/uinput.py           rueda de alta resolución (dispositivo virtual mientras la app está abierta)
+src/uinput.py           rueda de alta resolución y clic (dispositivo virtual mientras la app está abierta)
+src/clic.py             clic de pinza: índice + pulgar, histéresis, confirmación, un clic por unión
 src/calibracion.py      calibración guiada
 src/controlador.py      motor: máquina de estados, bloqueo por puño, gesto + dirección -> acción
 src/area_control.py     área de control: geometría y detección de cruces de borde

@@ -85,7 +85,15 @@
     "pestanas_firefox": true,
     "puntero": true,
     "pausa_puno": false,
-    "confirmacion_pulgar": true
+    "confirmacion_pulgar": true,
+    "clic_pinza": true
+  },
+  "clic": {
+    "umbral_cierre": 0.3,
+    "umbral_apertura": 0.45,
+    "confirmacion_ms": 30,
+    "liberacion_ms": 60,
+    "cooldown_ms": 250
   },
   "acciones": {
     "ejecutar": true,

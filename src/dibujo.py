@@ -10,6 +10,7 @@ from functools import lru_cache
 import cv2
 import numpy as np
 
+from . import clic as pinza
 from .controlador import EstadoMotor
 from .deteccion import CONEXIONES, Mano
 
@@ -381,6 +382,8 @@ def dibujar_gesto(img: np.ndarray, est: EstadoMotor) -> None:
     txt = est.clasificacion if est.mano is not None else "SEGUIMIENTO PERDIDO"
     if est.puntero is not None:
         txt += " -> PUNTERO"
+        if est.clic is not None and est.t_fotograma - est.clic.t_clic < DESTELLO_CLIC_S:
+            txt += " + CLIC"
     elif est.scroll_objetivo:
         txt += " -> SCROLL"
     h, w = img.shape[:2]
@@ -393,6 +396,29 @@ def dibujar_gesto(img: np.ndarray, est: EstadoMotor) -> None:
     _texto(img, txt, (x0, y0), escala, BLANCO, 2)
     if est.mano is not None and est.gesto_crudo != est.gesto:
         _texto(img, f"lectura: {est.gesto_crudo.value}", (x0, y0 + 22), 0.45, GRIS)
+
+
+# Línea entre las puntas del pulgar y del índice mientras hay puntero:
+# discontinua = sin armar, gris = READY / RELEASED, blanca = PINCH_DETECTED
+# (confirmando), ámbar = clic y PINCH_HELD.
+DESTELLO_CLIC_S = 0.25
+
+
+def dibujar_pinza(img: np.ndarray, est: EstadoMotor) -> None:
+    lc, mano = est.clic, est.mano
+    if lc is None or mano is None:
+        return
+    a, b = _q(mano.puntos[4]), _q(mano.puntos[8])
+    reciente = est.t_fotograma - lc.t_clic < DESTELLO_CLIC_S
+    if lc.estado == pinza.ESPERANDO:
+        _discontinua(img, a, b, GRIS_OSCURO, 1, 5, 5)
+        return
+    color = (ACENTO if reciente or lc.estado == pinza.PINCH_HELD
+             else BLANCO if lc.estado == pinza.PINCH_DETECTED else GRIS)
+    cv2.line(img, a, b, color, 1 if lc.estado in (pinza.READY, pinza.RELEASED) else 2, cv2.LINE_AA)
+    if reciente:
+        m = ((a[0] + b[0]) // 2, (a[1] + b[1]) // 2)
+        cv2.circle(img, m, 6 + int(10 * (est.t_fotograma - lc.t_clic) / DESTELLO_CLIC_S), ACENTO, 2, cv2.LINE_AA)
 
 
 _TRAZO = Trazo()
@@ -415,6 +441,7 @@ def dibujar(img: np.ndarray, est: EstadoMotor, mostrar_landmarks: bool, mostrar_
     if mostrar_guias:
         dibujar_guias(img, est)
     dibujar_puntero(img, est, info, trazo, area)
+    dibujar_pinza(img, est)
     dibujar_marco(img, est)
     dibujar_panel(img, est, info)
     dibujar_gesto(img, est)

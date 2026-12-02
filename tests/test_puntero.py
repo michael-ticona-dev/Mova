@@ -37,9 +37,15 @@ def test_un_solo_indice_se_detecta_en_varias_orientaciones(pose):
 
 
 @pytest.mark.parametrize("pose", POSES)
-@pytest.mark.parametrize("dedos", [PISTOLA, DOS, TRES, CUERNOS, MEDIO, ABIERTA, PUNO])
+@pytest.mark.parametrize("dedos", [DOS, TRES, CUERNOS, MEDIO, ABIERTA, PUNO])
 def test_combinaciones_incorrectas_no_son_puntero(dedos, pose):
     assert gesto3d(dedos, **pose) != Gesto.INDICE
+
+
+@pytest.mark.parametrize("pose", POSES)
+def test_indice_y_pulgar_en_l_tambien_mueve_el_puntero(pose):
+    """La «L» es la postura del clic de pinza: el puntero sigue con el índice."""
+    assert gesto3d(PISTOLA, **pose) == Gesto.INDICE
 
 
 # ------------------------------------------------------------- mapeo puro

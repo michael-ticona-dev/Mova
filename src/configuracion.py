@@ -190,6 +190,22 @@ class ConfigGestos:
     # mientras se mantiene (prioridad sobre todo).
     pausa_puno: bool = False
     confirmacion_pulgar: bool = True
+    # Índice + pulgar: juntar las puntas = clic izquierdo (ver ConfigClic)
+    clic_pinza: bool = True
+
+
+@dataclass
+class ConfigClic:
+    """Clic de pinza: con la postura del puntero, juntar las puntas del índice
+    y del pulgar hace UN clic izquierdo. Distancias en longitudes de palma
+    (muñeca -> nudillo medio): valen igual con la mano cerca o lejos."""
+    # Histéresis: puntas a menos de `umbral_cierre` = juntas; para volver a
+    # hacer clic hay que separarlas a más de `umbral_apertura`.
+    umbral_cierre: float = 0.30
+    umbral_apertura: float = 0.45
+    confirmacion_ms: int = 30       # juntas al menos este tiempo para hacer clic
+    liberacion_ms: int = 60         # separadas al menos este tiempo para rearmar
+    cooldown_ms: int = 250          # mínimo entre dos clics
 
 
 @dataclass
@@ -265,6 +281,7 @@ class Configuracion:
     scroll: ConfigScroll = field(default_factory=ConfigScroll)
     puntero: ConfigPuntero = field(default_factory=ConfigPuntero)
     gestos: ConfigGestos = field(default_factory=ConfigGestos)
+    clic: ConfigClic = field(default_factory=ConfigClic)
     acciones: ConfigAcciones = field(default_factory=ConfigAcciones)
     interfaz: ConfigInterfaz = field(default_factory=ConfigInterfaz)
     calibracion: ConfigCalibracion = field(default_factory=ConfigCalibracion)
@@ -337,6 +354,11 @@ RANGOS: dict[str, tuple[float, float]] = {
     "scroll.retardo_inicio_ms": (0, 5000),
     "scroll.clics_por_gesto": (1, 20),
     "acciones.workspace_maximo": (1, 100),
+    "clic.umbral_cierre": (0.05, 1.0),
+    "clic.umbral_apertura": (0.10, 1.5),
+    "clic.confirmacion_ms": (0, 500),
+    "clic.liberacion_ms": (0, 1000),
+    "clic.cooldown_ms": (0, 3000),
     "area_control.x_min": (0.0, 1.0),
     "area_control.x_max": (0.0, 1.0),
     "area_control.y_min": (0.0, 1.0),
@@ -401,6 +423,7 @@ def _convertir(valor: Any, predeterminado: Any, clave: str) -> Any:
 OBSOLETAS = {
     "scroll.clics_por_palma",   # sustituida por la rampa aceleracion/desaceleracion
     "scroll.suavizado_ms",      # idem
+    "clic.distancia_anclaje",   # el cursor ya no cambia de referencia: solo el landmark 8
 }
 
 
@@ -447,6 +470,11 @@ def desde_dict(datos: dict) -> tuple[Configuracion, list[str]]:
                           f"{getattr(da, lo)}..{getattr(da, hi)}")
             setattr(a, lo, getattr(da, lo))
             setattr(a, hi, getattr(da, hi))
+    c, dc = cfg.clic, ConfigClic()
+    if c.umbral_apertura - c.umbral_cierre < 0.05:
+        avisos.append(f"clic.umbral_cierre/umbral_apertura: la apertura debe superar al cierre "
+                      f"(histéresis); se usan {dc.umbral_cierre}/{dc.umbral_apertura}")
+        c.umbral_cierre, c.umbral_apertura = dc.umbral_cierre, dc.umbral_apertura
     return cfg, avisos
 
 

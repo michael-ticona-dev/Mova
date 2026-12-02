@@ -128,7 +128,7 @@ def test_1_pulgar_levantado_verticalmente_es_pulgar_arriba(lado):
 def test_2_pulgar_extendido_lateralmente(lado, pose):
     g, d = _clasificar(mano(st.INDICE, dict(abduccion=80), lado, **pose))
     assert d.nombres == ["pulgar", "índice"]
-    assert g == Gesto.OTRO                         # «pistola»: no es el puntero
+    assert g == Gesto.INDICE                       # «L»: puntero listo para el clic de pinza
     g, d = _clasificar(mano(st.PUNO, dict(abduccion=85), lado, **pose))
     assert d.nombres == ["pulgar"]
 

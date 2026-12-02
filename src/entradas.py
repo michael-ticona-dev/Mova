@@ -3,7 +3,8 @@
 ydotool inyecta eventos a través de /dev/uinput usando su demonio `ydotoold`
 (que ya debe estar ejecutándose en la sesión: esta aplicación NO lo arranca
 ni crea procesos persistentes). Solo se exponen operaciones concretas y
-validadas: rueda del ratón y combinaciones de teclas de una lista blanca.
+validadas: rueda del ratón, clic izquierdo y combinaciones de teclas de una
+lista blanca.
 """
 
 from __future__ import annotations
@@ -88,6 +89,10 @@ class Ydotool:
         # ydotool 1.0.4: y positivo en la rueda = hacia arriba (angleDelta +120,
         # verificado con una ventana Qt de prueba).
         self._ejecutar(["mousemove", "--wheel", "--", "0", str(clics)])
+
+    def clic_izquierdo(self) -> None:
+        """Pulsar y soltar el botón izquierdo donde esté el cursor."""
+        self._ejecutar(["click", "0xC0"])     # 0x40 = pulsar, 0x80 = soltar, botón 0 = izquierdo
 
     def combinacion(self, nombre: str) -> None:
         if nombre not in COMBINACIONES:

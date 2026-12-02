@@ -1,4 +1,10 @@
-"""Nodo del puntero (lógica pura): punta del índice -> posición en pantalla.
+"""MÓDULO A — movimiento del cursor (lógica pura): punta del índice -> posición
+en pantalla.
+
+ÚNICA fuente de coordenadas del cursor: el landmark 8 (INDEX_FINGER_TIP).
+Nunca otro landmark, ni el pulgar, ni promedios, ni un punto que cambie según
+el gesto o la cantidad de dedos. El clic de pinza (clic.py, módulo B) no
+recibe ni modifica nada de aquí.
 
 Cadena, en cada fotograma de la cámara (30 Hz):
   1. Posición normalizada de la punta del índice (0..1, imagen ya espejada;
@@ -27,7 +33,7 @@ from .configuracion import ConfigPuntero
 from .deteccion import INDICE, Mano
 from .movimiento import OneEuro
 
-PUNTA = INDICE[3]
+PUNTA = INDICE[3]          # landmark 8: la única entrada del cursor
 
 
 @dataclass

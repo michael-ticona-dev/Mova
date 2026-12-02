@@ -6,7 +6,7 @@ Estados (EstadoGesto), cada uno dueño exclusivo de sus acciones:
   SIN MANO            nada
   INCIERTO            nada (lectura dudosa, mano tapada o cortada)
   PUÑO — BLOQUEADO    nada; además cancela lo pendiente y para puntero y scroll
-  UN DEDO — PUNTERO   solo mover el puntero
+  UN DEDO — PUNTERO   mover el puntero y, juntando índice y pulgar, clic izquierdo
   DOS DEDOS — PESTAÑAS  solo Ctrl+Tab / Ctrl+Shift+Tab (horizontal)
   MANO ABIERTA        workspaces (horizontal) y scroll (vertical)
   PULGAR ARRIBA       solo confirmar
@@ -51,6 +51,8 @@ import numpy as np
 from . import area_control as area
 from . import ejes
 from .acciones import Accion, TipoAccion
+from . import clic as pinza
+from .clic import DetectorClic, LecturaClic
 from .configuracion import Configuracion
 from .deteccion import Mano
 from .ejes import LecturaEjes
@@ -96,7 +98,7 @@ ACCIONES_POR_ESTADO: dict[EstadoGesto, frozenset] = {
     EstadoGesto.OTRA: frozenset(),
     EstadoGesto.BLOQUEADO: frozenset({TipoAccion.BLOQUEAR, TipoAccion.PAUSAR}),
     EstadoGesto.PAUSADO: frozenset({TipoAccion.REANUDAR}),
-    EstadoGesto.PUNTERO: frozenset(),
+    EstadoGesto.PUNTERO: frozenset({TipoAccion.CLIC_IZQUIERDO}),
     EstadoGesto.PESTANAS: frozenset(_PEST),
     # REANUDAR lo produce la mano abierta quieta al salir de la pausa
     EstadoGesto.ABIERTA: frozenset(_WS | _SCROLL | {TipoAccion.REANUDAR}),
@@ -133,6 +135,7 @@ class EstadoMotor:
     scroll_velocidad: float = 0.0   # |scroll_objetivo| (compatibilidad con la interfaz)
     # Puntero: objetivo en pantalla. Solo en el estado PUNTERO (activado).
     puntero: LecturaPuntero | None = None
+    clic: LecturaClic | None = None  # clic de pinza (solo en el estado PUNTERO)
     velocidad: float = 0.0          # palmas/s de la mano
     corte_hz: float = 0.0           # frecuencia de corte del filtro de la palma
     ejes: LecturaEjes | None = None  # posición X/Y, desplazamiento y cuadrante
@@ -216,6 +219,7 @@ class MotorGestos:
                                      s.tiempo_recuperacion_ms)
         self.puntero = MapeadorPuntero(cfg.puntero, cfg.camara.espejo)
         self.area = area.DetectorArea(cfg.area_control)
+        self.clic = DetectorClic(cfg.clic)
         self.pausado = False
         self.descartadas = 0
         self._reiniciar_mano()
@@ -226,6 +230,7 @@ class MotorGestos:
         self._t_divergencia: float | None = None
         self.analizador.reiniciar()
         self.puntero.reiniciar()
+        self.clic.reiniciar()
         self.selector.perder()
         self.area.reiniciar()
         self.armado = False
@@ -425,6 +430,15 @@ class MotorGestos:
         elif self.puntero.objetivo is not None:
             self.puntero.reiniciar()
 
+        # ---- clic de pinza (módulo B): solo lee las puntas 4 y 8 y emite la
+        # acción; no recibe ni toca el puntero (ya calculado arriba con el 8).
+        if est.puntero is not None and g.clic_pinza:
+            est.clic = self.clic.actualizar(t, dedos.pinza, crudo == Gesto.INDICE, dedos.extendidos[0])
+            if est.clic.clic:
+                acciones.append(Accion(TipoAccion.CLIC_IZQUIERDO))
+        elif self.clic.lectura.estado != pinza.INACTIVO:
+            self.clic.reiniciar()
+
         acciones = self._filtrar(estado, acciones)
 
         # ---- estado para la interfaz
@@ -536,6 +550,7 @@ class MotorGestos:
         self._scroll_ultimo = 0.0
         self.analizador.reanclar()
         self.puntero.reiniciar()
+        self.clic.reiniciar()
         acciones.append(Accion(TipoAccion.BLOQUEAR))
 
     def _sin_mano(self, t: float, est: EstadoMotor, acciones: list[Accion]) -> tuple[EstadoMotor, list[Accion]]:
@@ -586,6 +601,8 @@ class MotorGestos:
                         invertir: bool = False, est: EstadoMotor | None = None) -> str:
         """Qué significaría el movimiento actual (para depuración)."""
         if est is not None and est.puntero is not None:
+            if est.clic is not None and est.clic.estado in (pinza.PINCH_DETECTED, pinza.PINCH_HELD):
+                return "CLIC IZQUIERDO"
             return "MOVER PUNTERO"
         if an.scroll_activo and est is not None and est.scroll_objetivo:
             return "SCROLL ARRIBA" if est.scroll_objetivo > 0 else "SCROLL ABAJO"

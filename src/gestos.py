@@ -196,8 +196,8 @@ def puntuar_pulgar(p: np.ndarray) -> tuple[float, float]:
     cuya base ya está desplazada hacia fuera: su ángulo con el índice es
     pequeño (~15°) aunque esté claramente levantado.
 
-    Que el pulgar esté levantado NO decide por sí solo el gesto del puntero:
-    para eso se usa `puntuar_pulgar_fuera` (más estricta)."""
+    Con el índice, un pulgar levantado o no da igual: ambos son el puntero
+    (la «L» es la postura lista para el clic de pinza, ver clic.py)."""
     m = medidas_pulgar_completas(p)
     s_dir = _rampa(m.direccion, -0.15, 0.10)
     s_sep = _rampa(m.separacion, 0.42, 0.62)
@@ -212,8 +212,8 @@ def puntuar_pulgar(p: np.ndarray) -> tuple[float, float]:
 def puntuar_pulgar_fuera(p: np.ndarray) -> float:
     """0..1: pulgar CLARAMENTE abierto hacia fuera («pistola» / «L»), con el
     criterio estricto de siempre: separado de la mano Y formando un ángulo
-    claro con el índice. Solo se usa para distinguir «índice» de «pistola»:
-    un pulgar relajado, natural o ligeramente separado no corta el puntero."""
+    claro con el índice. Solo se usa con `exigir_pulgar` (dos dedos con el
+    pulgar claramente fuera no cuentan) y como diagnóstico."""
     rect, sep, abd = medidas_pulgar(p)
     s_rect = _rampa(rect, 120.0, 150.0)
     s_sep = _rampa(sep, 0.60, 1.00)
@@ -229,9 +229,15 @@ class EstadoDedos:
     rectitud: tuple[float, float, float, float, float]   # ángulo medio por dedo
     puntuacion: tuple[float, ...] = (0.0,) * 5            # 0 = doblado, 1 = extendido
     inciertos: tuple[bool, ...] = (False,) * 5            # lectura dentro de la franja dudosa
-    # 0..1: pulgar CLARAMENTE abierto hacia fuera («pistola»). Distinto de
-    # puntuacion[0] (¿está levantado?): solo decide índice frente a pistola.
+    # 0..1: pulgar CLARAMENTE abierto hacia fuera («L»). Distinto de
+    # puntuacion[0] (¿está levantado?). Solo para `exigir_pulgar` y diagnóstico.
     pulgar_fuera: float = 0.0
+    # Pinza: distancia punta del pulgar (4) -> punta del índice (8) y alcance
+    # de la punta del índice desde el centro de la palma, ambos en LONGITUDES
+    # DE PALMA (muñeca -> nudillo medio): no dependen de la distancia a la
+    # cámara. Ver `medir_pinza`.
+    pinza: float = math.inf
+    alcance_indice: float = 0.0
 
     @property
     def cantidad(self) -> int:
@@ -240,6 +246,24 @@ class EstadoDedos:
     @property
     def nombres(self) -> list[str]:
         return [n for n, e in zip(NOMBRES_DEDOS, self.extendidos) if e]
+
+
+def _largo_palma(p: np.ndarray) -> float:
+    """Muñeca -> nudillo medio (con mínimo por la anchura de la palma): una
+    medida rígida de la mano, que no cambia al mover los dedos."""
+    return max(_dist(p[MUNECA], p[MEDIO[0]]), 1.1 * _dist(p[INDICE[0]], p[MENIQUE[0]]), 1e-9)
+
+
+def medir_pinza(p: np.ndarray) -> tuple[float, float]:
+    """(distancia entre las puntas del pulgar y del índice, alcance de la
+    punta del índice desde el centro de la palma), en longitudes de palma.
+
+    Normalizar por la palma hace que el umbral valga igual con la mano cerca
+    o lejos de la cámara. Con los landmarks del mundo (metros) la medida es
+    además 3D: no cambia al girar la mano."""
+    largo = _largo_palma(p)
+    centro = p[[0, 5, 9, 13, 17]].mean(axis=0)
+    return _dist(p[PULGAR[3]], p[INDICE[3]]) / largo, _dist(p[INDICE[3]], centro) / largo
 
 
 def _puntuaciones(p: np.ndarray) -> tuple[list[float], list[float]]:
@@ -269,9 +293,11 @@ def analizar_dedos(p: np.ndarray, previos: tuple[bool, ...] | None = None) -> Es
             dudoso = UMBRAL_SEGURO_DOB < s < UMBRAL_SEGURO_EXT
         ext.append(bool(e))
         inc.append(bool(dudoso))
+    pinza, alcance = medir_pinza(p)
     return EstadoDedos(extendidos=tuple(ext), rectitud=tuple(rc),
                        puntuacion=tuple(sc), inciertos=tuple(inc),
-                       pulgar_fuera=puntuar_pulgar_fuera(p))
+                       pulgar_fuera=puntuar_pulgar_fuera(p),
+                       pinza=pinza, alcance_indice=alcance)
 
 
 # --------------------------------------------------------------- orientación
@@ -320,18 +346,42 @@ def estimar_orientacion(mano: Mano) -> Orientacion:
 
 # -------------------------------------------------------------- clasificación
 
-# Puntuación del pulgar a partir de la cual índice + pulgar es «pistola» (no
-# puntero). Con el puntero ya en marcha se exige más (histéresis del gesto):
-# un titubeo del pulgar durante el movimiento no corta el puntero.
-UMBRAL_PISTOLA = 0.70
-UMBRAL_PISTOLA_EN_PUNTERO = 0.85
+# Pinza índice-pulgar cerrada (clic): al juntar las puntas el índice se curva
+# y puede leerse como doblado o dudoso. Si las puntas están a menos de esto
+# (longitudes de palma), la punta del índice sigue lejos de la palma y los
+# otros tres dedos están doblados, la postura sigue siendo la del puntero.
+PINZA_POSTURA = 0.45
+# En un puño la punta del índice queda junto a la palma (~0.4; ~0.75 con el
+# puño flojo); al pellizcar con el índice apuntando, lejos (~0.9-1.2).
+ALCANCE_INDICE_PINZA = 0.85
+# Y el índice debe estar claramente MÁS extendido que los otros tres: en un
+# puño flojo todos están igual de doblados (y el pulgar puede quedar cerca).
+VENTAJA_INDICE_PINZA = 0.20
 
 
-def _clasificar_estado(p: np.ndarray, d: EstadoDedos, exigir_pulgar: bool = False,
-                       umbral_pistola: float = UMBRAL_PISTOLA) -> Gesto:
+def _tres_doblados(d: EstadoDedos) -> bool:
+    """Medio, anular y meñique CLARAMENTE doblados (ni extendidos, ni a medias,
+    ni con lectura dudosa)."""
+    return (not any(d.extendidos[2:]) and not any(d.inciertos[2:])
+            and max(d.puntuacion[2:]) <= UMBRAL_EXTENDER - 0.05)
+
+
+def pinza_en_postura(d: EstadoDedos) -> bool:
+    """Puntas del índice y del pulgar juntas con la postura del puntero."""
+    return (d.pinza <= PINZA_POSTURA and d.alcance_indice >= ALCANCE_INDICE_PINZA
+            and d.puntuacion[1] - max(d.puntuacion[2:]) >= VENTAJA_INDICE_PINZA
+            and _tres_doblados(d))
+
+
+def _clasificar_estado(p: np.ndarray, d: EstadoDedos, exigir_pulgar: bool = False) -> Gesto:
     pulgar, indice, medio, anular, menique = d.extendidos
     inc = d.inciertos
     largos = (indice, medio, anular, menique)
+
+    if pinza_en_postura(d):
+        # Índice y pulgar juntándose para hacer clic: sigue siendo el puntero
+        # (nunca INCIERTA ni PUÑO por el índice curvado).
+        return Gesto.INDICE
 
     if all(largos):
         if any(inc[1:]) or (exigir_pulgar and (not pulgar or inc[0])):
@@ -362,14 +412,11 @@ def _clasificar_estado(p: np.ndarray, d: EstadoDedos, exigir_pulgar: bool = Fals
         return Gesto.PUNO
 
     if indice and not medio and not anular and not menique:
-        # Puntero: SOLO el índice. Medio, anular y meñique claramente doblados.
-        # El pulgar solo lo impide si está CLARAMENTE fuera («pistola» / «L»);
-        # un pulgar relajado, ligeramente separado o dudoso no cuenta: con el
-        # índice levantado, el gesto es el índice.
+        # Puntero: el índice, con medio, anular y meñique claramente doblados.
+        # El pulgar es libre: recogido, relajado o extendido («L»: postura
+        # lista para hacer clic juntando las puntas, ver clic.py).
         if any(inc[1:4]) or inc[4] or max(d.puntuacion[2:]) > UMBRAL_EXTENDER - 0.05:
             return Gesto.INCIERTO
-        if d.pulgar_fuera >= umbral_pistola:
-            return Gesto.OTRO
         return Gesto.INDICE
 
     return Gesto.OTRO
@@ -387,12 +434,11 @@ def puno_claro(gesto: Gesto, d: EstadoDedos) -> bool:
 
 def clasificar(p: np.ndarray, mundo: np.ndarray | None = None,
                previos: tuple[bool, ...] | None = None,
-               exigir_pulgar: bool = False,
-               umbral_pistola: float = UMBRAL_PISTOLA) -> tuple[Gesto, EstadoDedos]:
+               exigir_pulgar: bool = False) -> tuple[Gesto, EstadoDedos]:
     """Clasifica la postura instantánea (sin estabilizar).
     p: landmarks de imagen (píxeles); mundo: landmarks 3D del mundo si existen."""
     d = analizar_dedos(mundo if mundo is not None else p, previos)
-    return _clasificar_estado(p, d, exigir_pulgar, umbral_pistola), d
+    return _clasificar_estado(p, d, exigir_pulgar), d
 
 
 @dataclass
@@ -402,23 +448,18 @@ class AnalizadorPostura:
     visibilidad_minima: float = 0.85     # fracción de landmarks dentro del encuadre
     palma_minima_px: float = 22.0        # mano demasiado lejos/pequeña => no fiable
     _previos: tuple[bool, ...] | None = field(default=None, init=False)
-    _gesto_previo: Gesto = field(default=Gesto.NINGUNO, init=False)
 
     def reiniciar(self) -> None:
         self._previos = None
-        self._gesto_previo = Gesto.NINGUNO
 
     def analizar(self, mano: Mano, alto_imagen: float | None = None) -> tuple[Gesto, EstadoDedos]:
         """`alto_imagen` (px): si se da, el tamaño mínimo de la palma escala con la
         resolución (`palma_minima_px` está referido a 480 px de alto)."""
-        umbral = UMBRAL_PISTOLA_EN_PUNTERO if self._gesto_previo == Gesto.INDICE else UMBRAL_PISTOLA
-        gesto, d = clasificar(mano.puntos, mano.mundo, self._previos, self.exigir_pulgar, umbral)
+        gesto, d = clasificar(mano.puntos, mano.mundo, self._previos, self.exigir_pulgar)
         self._previos = d.extendidos
         minima = self.palma_minima_px * (alto_imagen / 480.0 if alto_imagen else 1.0)
         if mano.dentro < self.visibilidad_minima or mano.tamano_palma < minima:
             gesto = Gesto.INCIERTO
-        if gesto != Gesto.INCIERTO:
-            self._gesto_previo = gesto
         return gesto, d
 
 

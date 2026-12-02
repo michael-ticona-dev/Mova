@@ -37,7 +37,8 @@ PRUEBAS = [
     ("indice_pulgar_suelto", "SOLO el ÍNDICE con el pulgar LIGERAMENTE separado, natural.", Gesto.INDICE, 5),
     ("indice_rapido", "SOLO el ÍNDICE moviéndolo RÁPIDO a izquierda y derecha, y arriba y abajo.", Gesto.INDICE, 6),
     ("indice_giros", "SOLO el ÍNDICE girando un poco la muñeca y acercando/alejando la mano.", Gesto.INDICE, 6),
-    ("pistola", "ÍNDICE y PULGAR claramente fuera (forma de «L» / pistola).", Gesto.OTRO, 5),
+    ("pistola", "ÍNDICE y PULGAR claramente fuera (forma de «L» / pistola).", Gesto.INDICE, 5),
+    ("pinza", "ÍNDICE y PULGAR en «L»: JUNTA y SEPARA las puntas varias veces (clic).", Gesto.INDICE, 6),
     ("pulgar_arriba", "PULGAR ARRIBA (puño con el pulgar hacia arriba).", Gesto.PULGAR_ARRIBA, 4),
     ("pulgar_arriba_girado", "PULGAR ARRIBA girando la muñeca y moviendo la mano.", Gesto.PULGAR_ARRIBA, 5),
     ("puno_pulgar_lateral", "PUÑO con el PULGAR extendido hacia un LADO (no hacia arriba).", Gesto.PUNO, 4),
@@ -88,6 +89,7 @@ def grabar(cam: Camara, det: DetectorManos, cfg, segundos: float, t0: float) -> 
                                 "lejania": round(mp.lejania, 3), "elevacion": round(mp.elevacion, 1),
                                 "cuerda": round(mp.cuerda, 3), "fuera": round(d.pulgar_fuera, 3),
                                 "extendido": d.extendidos[0]},
+                        pinza=round(d.pinza, 3), alcance_indice=round(d.alcance_indice, 3),
                         puntos=np.round(mano.puntos, 2).tolist(),
                         mundo=None if mano.mundo is None else np.round(mano.mundo, 5).tolist(),
                         lado=mano.lateralidad, confianza=round(mano.puntuacion, 3), dentro=round(mano.dentro, 3))

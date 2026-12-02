@@ -378,7 +378,7 @@ class VentanaPrincipal(QMainWindow):
         filas = ["ESTADO", "GESTO", "CÁMARA", "SEGUIMIENTO", "MANO SELECCIONADA", "MANOS DETECTADAS",
                  "CLASIFICACIÓN", "DEDOS EXTENDIDOS", "ESTADO DE DEDOS", "ORIENTACIÓN",
                  "POSICIÓN X/Y", "DESPLAZAMIENTO", "CUADRANTE", "DIRECCIÓN", "VELOCIDAD",
-                 "ÍNDICE", "PUNTERO", "SCROLL", "ÁREA", "SENSIBILIDAD", "FILTRADO", "INTERPRETACIÓN", "FASE",
+                 "ÍNDICE", "PUNTERO", "CLIC", "SCROLL", "ÁREA", "SENSIBILIDAD", "FILTRADO", "INTERPRETACIÓN", "FASE",
                  "ACCIÓN", "RESULTADO", "RESPUESTA ACCIÓN", "FPS CÁMARA", "FPS PROCESO", "INFERENCIA",
                  "LATENCIA", "RESPUESTA TOTAL", "RAM", "CPU"]
         for i, k in enumerate(filas):
@@ -418,7 +418,8 @@ class VentanaPrincipal(QMainWindow):
         for attr, texto in (("workspaces", "Mano abierta ← siguiente / → anterior : workspaces"),
                             ("scroll", "Mano plana ↑ scroll abajo / ↓ scroll arriba"),
                             ("pestanas_firefox", "Dos dedos ← siguiente / → anterior : pestañas Firefox"),
-                            ("puntero", "Un dedo (índice) : mover el puntero"),
+                            ("puntero", "Índice (con o sin pulgar) : mover el puntero"),
+                            ("clic_pinza", "Índice + pulgar, juntar las puntas : clic izquierdo"),
                             ("pausa_puno", "Puño mantenido largo : pausa persistente (opcional)"),
                             ("confirmacion_pulgar", "Pulgar arriba : confirmar")):
             c = QCheckBox(texto)
@@ -658,6 +659,10 @@ class VentanaPrincipal(QMainWindow):
                       f"  ({sal.puntero_velocidad:.0f} px/s)")
         else:
             self._set("PUNTERO", "inactivo")
+        lc = est.clic
+        self._set("CLIC", f"{lc.estado} · puntas a {lc.distancia:.2f} palmas "
+                  f"(juntas < {self.cfg.clic.umbral_cierre:.2f}, separadas > {self.cfg.clic.umbral_apertura:.2f})"
+                  if lc is not None else "—")
         if sal is not None:
             self._set("SCROLL", f"objetivo {sal.scroll_objetivo:+.1f} · real {sal.scroll_velocidad:+.1f} clics/s"
                       f" · {sal.rueda} · {sal.eventos_s:.0f} ev/s")

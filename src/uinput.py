@@ -1,4 +1,4 @@
-"""Rueda de ratón de alta resolución mediante un dispositivo uinput propio.
+"""Rueda de alta resolución y clic izquierdo mediante un dispositivo uinput propio.
 
 Por qué: ydotoold solo anuncia REL_WHEEL (clics enteros). Un clic de rueda
 desplaza de golpe ~3 líneas, y a 30 FPS eso se percibe como tirones. Un
@@ -10,7 +10,9 @@ Ciclo de vida: el dispositivo existe solo mientras el descriptor está
 abierto. cerrar() lo destruye y, si el proceso muere, el kernel lo elimina
 igualmente. No se crea ningún servicio ni proceso. Solo se emiten eventos
 de rueda: el dispositivo anuncia ejes X/Y y botones solo para que udev lo
-clasifique como ratón (si no, libinput lo ignora), pero nunca se envían.
+clasifique como ratón (si no, libinput lo ignora). Botones: solo el clic
+izquierdo del gesto de pinza (pulsar + soltar, nunca se queda pulsado). El
+movimiento del cursor no pasa por aquí (lo hace Hyprland por IPC).
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ import fcntl
 import logging
 import os
 import struct
+import threading
 import time
 
 log = logging.getLogger(__name__)
@@ -59,6 +62,9 @@ class DispositivoVirtual:
     def __init__(self, nombre: str = "gestos-hyprland rueda virtual"):
         self.nombre = nombre
         self._fd: int | None = None
+        # La rueda (hilo de salida) y el clic (hilo del ejecutor) pueden
+        # abrirlo a la vez: un solo dispositivo.
+        self._lock_apertura = threading.Lock()
 
     @property
     def disponible(self) -> bool:
@@ -69,6 +75,10 @@ class DispositivoVirtual:
         return self._fd is not None
 
     def abrir(self) -> None:
+        with self._lock_apertura:
+            self._abrir()
+
+    def _abrir(self) -> None:
         if self._fd is not None:
             return
         try:
@@ -118,6 +128,16 @@ class DispositivoVirtual:
             eventos.append((EV_REL, REL_WHEEL, clics))
         eventos.append((EV_SYN, SYN_REPORT, 0))
         self._escribir(eventos)
+
+    def clic(self, pausa_s: float = 0.012) -> None:
+        """Clic izquierdo (pulsar y soltar) en la posición actual del cursor.
+        La breve pausa entre ambos imita a un ratón real (algunas aplicaciones
+        ignoran una pulsación de 0 ms). Siempre se suelta, aunque falle algo."""
+        self._escribir([(EV_KEY, BTN_LEFT, 1), (EV_SYN, SYN_REPORT, 0)])
+        try:
+            time.sleep(pausa_s)
+        finally:
+            self._escribir([(EV_KEY, BTN_LEFT, 0), (EV_SYN, SYN_REPORT, 0)])
 
     def sincronizar(self) -> None:
         """Solo SYN_REPORT (sin efecto). Útil para medir el coste de un envío."""

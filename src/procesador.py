@@ -76,8 +76,9 @@ class Procesador:
         # genera ya a ese tamaño y la interfaz no tiene que reescalarla.
         self.tamano_vista: tuple[int, int] | None = None
         self.motor = MotorGestos(cfg)
-        self.ejecutor = Ejecutor(cfg.acciones, self._on_resultado)
         self.rueda = DispositivoVirtual()
+        self.ejecutor = Ejecutor(cfg.acciones, self._on_resultado,
+                                 clic=self._clic_uinput if self.rueda.disponible else None)
         self.trazo = Trazo()
         self.calibrador: Calibrador | None = None
         self.al_calibrar: Callable[[Calibrador], None] | None = None
@@ -119,6 +120,14 @@ class Procesador:
             self.rueda.rueda(unidades)
         except (ErrorUinput, ValueError) as e:
             log.warning("Rueda de alta resolución no disponible (%s)", e)
+
+    def _clic_uinput(self) -> str:
+        """Clic por el dispositivo uinput propio (hilo del ejecutor): ~1 ms,
+        sin lanzar procesos. Si falla, el ejecutor recurre a ydotool."""
+        if not self.rueda.abierto:
+            self.rueda.abrir()
+        self.rueda.clic()
+        return "uinput"
 
     # ------------------------------------------------------------ calibración
     def iniciar_calibracion(self) -> None:
@@ -247,11 +256,11 @@ class Procesador:
             log.info("Arranque del procesamiento: %.0f ms (modelo y cámara en paralelo)",
                      (time.monotonic() - t_arranque) * 1000)
             self.ejecutor.iniciar()
-            if self.cfg.scroll.alta_resolucion and self.rueda.disponible:
+            if (self.cfg.scroll.alta_resolucion or self.cfg.gestos.clic_pinza) and self.rueda.disponible:
                 try:
                     self.rueda.abrir()       # libinput tarda un momento en registrarla
                 except ErrorUinput as e:
-                    log.warning("%s; el scroll usará clics enteros", e)
+                    log.warning("%s; el scroll usará clics enteros y el clic, ydotool", e)
             self.salida.iniciar()
             t0 = time.monotonic()
             fps = 0.0

@@ -244,3 +244,43 @@ class IntegradorScroll:
             return []
         self.acc -= n
         return [(TipoAccion.SCROLL_ARRIBA if n > 0 else TipoAccion.SCROLL_ABAJO, abs(n))]
+
+
+# ---------------------------------------------------------------------------
+# Pinza índice-pulgar (clic)
+# ---------------------------------------------------------------------------
+
+FLEX_INDICE_PINZA = (30.0, 35.0, 15.0)    # índice apuntando, algo curvado (como al pellizcar)
+
+
+def forma_pinza(separacion: float = 0.0, *, flex_indice=FLEX_INDICE_PINZA, dedos=INDICE) -> np.ndarray:
+    """Forma 3D (como `_forma`) con la punta del pulgar a `separacion` palmas
+    de la punta del índice, apartándose hacia fuera y hacia la palma (0 =
+    puntas en contacto). El pulgar es una cadena CMC -> MCP -> punta resuelta
+    para alcanzar ese punto; si no llega, sus falanges se alargan (es una mano
+    sintética: lo que importa es dónde quedan las puntas)."""
+    F = _forma(dedos, flex_ext=tuple(math.radians(f) for f in flex_indice))
+    afuera = np.array([-0.75, 0.25, 0.60])
+    afuera /= np.linalg.norm(afuera)
+    T = F[8] + 0.05 * afuera + separacion * afuera   # en contacto: las yemas, no el mismo punto
+    c = CMC_PULGAR.copy()
+    v = T - c
+    L = float(np.linalg.norm(v))
+    meta, resto = LARGOS_PULGAR[0], LARGOS_PULGAR[1] + LARGOS_PULGAR[2]
+    k = max(1.0, L / (0.95 * (meta + resto)))
+    meta, resto = meta * k, resto * k
+    x = (L * L + meta * meta - resto * resto) / (2 * L)
+    h = math.sqrt(max(meta * meta - x * x, 0.0))
+    codo = np.array([-1.0, 0.0, 0.3])                # el nudillo del pulgar queda hacia fuera
+    codo -= (codo @ v) / (L * L) * v
+    codo /= np.linalg.norm(codo)
+    mcp = c + x * v / L + h * codo
+    ip = mcp + (T - mcp) * LARGOS_PULGAR[1] / (LARGOS_PULGAR[1] + LARGOS_PULGAR[2])
+    F[1:5] = [c, mcp, ip, T]
+    return F
+
+
+def mano_pinza(separacion: float = 0.0, **kw) -> Mano:
+    """`kw`: orientación/posición de `mano_desde_forma` y `flex_indice`/`dedos` de `forma_pinza`."""
+    forma = {k: kw.pop(k) for k in ("flex_indice", "dedos") if k in kw}
+    return mano_desde_forma(forma_pinza(separacion, **forma), **kw)
