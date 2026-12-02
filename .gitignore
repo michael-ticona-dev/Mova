@@ -9,3 +9,6 @@ models/*.task
 *.jpg
 *.mp4
 !assets/*.svg
+
+# grabaciones de tools/probar_clic.py (landmarks de la mano del usuario)
+prueba_clic*.npz

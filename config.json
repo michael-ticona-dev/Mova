@@ -89,11 +89,14 @@
     "clic_pinza": true
   },
   "clic": {
-    "umbral_cierre": 0.3,
-    "umbral_apertura": 0.45,
-    "confirmacion_ms": 30,
+    "sensibilidad": 1.0,
+    "umbral_cierre": 0.35,
+    "umbral_apertura": 0.5,
+    "recorrido": 0.12,
+    "recorrido_rearme": 0.15,
+    "confirmacion_ms": 0,
     "liberacion_ms": 60,
-    "cooldown_ms": 250
+    "cooldown_ms": 200
   },
   "acciones": {
     "ejecutar": true,

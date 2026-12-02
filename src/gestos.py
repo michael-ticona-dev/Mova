@@ -196,9 +196,12 @@ def puntuar_pulgar(p: np.ndarray) -> tuple[float, float]:
     cuya base ya está desplazada hacia fuera: su ángulo con el índice es
     pequeño (~15°) aunque esté claramente levantado.
 
-    Con el índice, un pulgar levantado o no da igual: ambos son el puntero
-    (la «L» es la postura lista para el clic de pinza, ver clic.py)."""
-    m = medidas_pulgar_completas(p)
+    Con el índice, un pulgar levantado o no da el mismo gesto (el puntero);
+    el motor lo usa para elegir el modo del mouse (mover o clic)."""
+    return _puntuar_pulgar(medidas_pulgar_completas(p))
+
+
+def _puntuar_pulgar(m: MedidasPulgar) -> tuple[float, float]:
     s_dir = _rampa(m.direccion, -0.15, 0.10)
     s_sep = _rampa(m.separacion, 0.42, 0.62)
     s_lejos = _rampa(m.lejania, 0.98, 1.20)
@@ -238,6 +241,22 @@ class EstadoDedos:
     # cámara. Ver `medir_pinza`.
     pinza: float = math.inf
     alcance_indice: float = 0.0
+    # Cuánto «manda» la pinza: distancia 4-8 dividida entre la distancia de la
+    # punta del pulgar al dedo largo más cercano de medio, anular o meñique.
+    # < 1: la punta del pulgar va hacia la del índice (pinza, aunque los dos
+    # dedos estén flexionados); en un puño el pulgar descansa sobre los otros.
+    pinza_dominancia: float = math.inf
+    # Punta del pulgar -> centro de la palma (anchos de palma): un pulgar
+    # recogido queda pegado a la palma (< ~1); opuesto para pellizcar, no.
+    pulgar_lejania: float = 0.0
+    # Última falange del pulgar (3 -> 4), en longitudes de palma. Un hueso no
+    # cambia de largo: si sale mucho más largo de lo posible, la punta del
+    # pulgar está mal estimada y la distancia de la pinza no es fiable.
+    falange_pulgar: float = 0.0
+
+    @property
+    def pinza_fiable(self) -> bool:
+        return self.falange_pulgar <= FALANGE_PULGAR_MAX
 
     @property
     def cantidad(self) -> int:
@@ -248,40 +267,51 @@ class EstadoDedos:
         return [n for n, e in zip(NOMBRES_DEDOS, self.extendidos) if e]
 
 
+# Largo máximo plausible de la última falange del pulgar (longitudes de
+# palma). Sintético: 0,42; con la punta mal estimada encima del índice, 0,83.
+# Real (adulto): ~0,3. Sin validar con landmarks reales (tools/probar_mouse.py).
+FALANGE_PULGAR_MAX = 0.70
+
+
 def _largo_palma(p: np.ndarray) -> float:
     """Muñeca -> nudillo medio (con mínimo por la anchura de la palma): una
     medida rígida de la mano, que no cambia al mover los dedos."""
     return max(_dist(p[MUNECA], p[MEDIO[0]]), 1.1 * _dist(p[INDICE[0]], p[MENIQUE[0]]), 1e-9)
 
 
-def medir_pinza(p: np.ndarray) -> tuple[float, float]:
+def medir_pinza(p: np.ndarray) -> tuple[float, float, float]:
     """(distancia entre las puntas del pulgar y del índice, alcance de la
-    punta del índice desde el centro de la palma), en longitudes de palma.
+    punta del índice desde el centro de la palma, en longitudes de palma; y
+    dominancia de la pinza, ver EstadoDedos.pinza_dominancia).
 
     Normalizar por la palma hace que el umbral valga igual con la mano cerca
     o lejos de la cámara. Con los landmarks del mundo (metros) la medida es
     además 3D: no cambia al girar la mano."""
     largo = _largo_palma(p)
     centro = p[[0, 5, 9, 13, 17]].mean(axis=0)
-    return _dist(p[PULGAR[3]], p[INDICE[3]]) / largo, _dist(p[INDICE[3]], centro) / largo
+    d48 = _dist(p[PULGAR[3]], p[INDICE[3]])
+    resto = p[9:21] - p[PULGAR[3]]
+    otros = math.sqrt(float(np.min(np.einsum("ij,ij->i", resto, resto))))
+    return d48 / largo, _dist(p[INDICE[3]], centro) / largo, d48 / max(otros, 1e-9)
 
 
-def _puntuaciones(p: np.ndarray) -> tuple[list[float], list[float]]:
+def _puntuaciones(p: np.ndarray) -> tuple[list[float], list[float], MedidasPulgar]:
     sc, rc = [], []
-    s, r = puntuar_pulgar(p)
+    mp = medidas_pulgar_completas(p)
+    s, r = _puntuar_pulgar(mp)
     sc.append(s)
     rc.append(r)
     for dedo in DEDOS_LARGOS:
         s, r = puntuar_dedo_largo(p, dedo)
         sc.append(s)
         rc.append(r)
-    return sc, rc
+    return sc, rc, mp
 
 
 def analizar_dedos(p: np.ndarray, previos: tuple[bool, ...] | None = None) -> EstadoDedos:
     """p: (21, 3) (mundo en metros o imagen en píxeles: es invariante a la escala).
     `previos`: estado anterior de cada dedo para aplicar histéresis."""
-    sc, rc = _puntuaciones(p)
+    sc, rc, mp = _puntuaciones(p)
     ext, inc = [], []
     for i, s in enumerate(sc):
         if previos is not None:
@@ -293,11 +323,13 @@ def analizar_dedos(p: np.ndarray, previos: tuple[bool, ...] | None = None) -> Es
             dudoso = UMBRAL_SEGURO_DOB < s < UMBRAL_SEGURO_EXT
         ext.append(bool(e))
         inc.append(bool(dudoso))
-    pinza, alcance = medir_pinza(p)
+    pinza, alcance, dominancia = medir_pinza(p)
     return EstadoDedos(extendidos=tuple(ext), rectitud=tuple(rc),
                        puntuacion=tuple(sc), inciertos=tuple(inc),
                        pulgar_fuera=puntuar_pulgar_fuera(p),
-                       pinza=pinza, alcance_indice=alcance)
+                       pinza=pinza, alcance_indice=alcance,
+                       pinza_dominancia=dominancia, pulgar_lejania=mp.lejania,
+                       falange_pulgar=_dist(p[PULGAR[2]], p[PULGAR[3]]) / _largo_palma(p))
 
 
 # --------------------------------------------------------------- orientación
@@ -371,6 +403,34 @@ def pinza_en_postura(d: EstadoDedos) -> bool:
     return (d.pinza <= PINZA_POSTURA and d.alcance_indice >= ALCANCE_INDICE_PINZA
             and d.puntuacion[1] - max(d.puntuacion[2:]) >= VENTAJA_INDICE_PINZA
             and _tres_doblados(d))
+
+
+# Postura del MODO CLIC (solo se usa dentro de él, ver controlador.py y
+# modo_clic.py): una vez reconocidos índice + pulgar, la extensión de esos dos
+# dedos deja de importar. Al acercar las puntas flexionando el índice, el
+# pulgar o los dos, la lectura instantánea puede ser PUÑO, INCIERTA u OTRA;
+# sigue siendo la postura del clic si:
+#   * medio, anular y meñique siguen sin extender;
+#   * la punta del índice no está metida en la palma (en un puño, sí);
+#   * con las puntas cerca (< umbral_apertura), la del pulgar va hacia la del
+#     índice y no descansa sobre los otros dedos (dominancia < 1); con las
+#     puntas aún lejos, o eso o el índice todavía a medio extender.
+# Manos sintéticas: pinza flexionada alcance 0,45-1,1 y dominancia 0,16-0,93;
+# puño cerrado alcance 0,37; puño flojo pinza 0,47, dominancia 1,13 e índice
+# tan doblado como los demás.
+ALCANCE_PINZA_FLEXIONADA = 0.55
+DOMINANCIA_PINZA = 1.0
+INDICE_MINIMO_CLIC = 0.35
+
+
+def postura_de_clic(d: EstadoDedos, umbral_apertura: float) -> bool:
+    """Índice y pulgar en cualquier grado de flexión, con los otros tres sin
+    extender (solo tiene sentido dentro del modo clic)."""
+    if any(d.extendidos[2:]) or d.alcance_indice < ALCANCE_PINZA_FLEXIONADA:
+        return False
+    if d.pinza < umbral_apertura:
+        return d.pinza_dominancia < DOMINANCIA_PINZA
+    return d.pinza_dominancia < DOMINANCIA_PINZA or d.puntuacion[1] >= INDICE_MINIMO_CLIC
 
 
 def _clasificar_estado(p: np.ndarray, d: EstadoDedos, exigir_pulgar: bool = False) -> Gesto:

@@ -25,9 +25,11 @@ from . import area_control as area
 from . import configuracion
 from .acciones import Resultado
 from .configuracion import Configuracion
-from .controlador import EstadoMotor
+from .controlador import MOUSE_CLICK, EstadoMotor
 from .dibujo import textos_ejes
 from .procesador import InfoCuadro, Procesador
+
+FALLO_VISIBLE_S = 3.0        # cuánto tiempo se muestra el motivo de un intento de clic fallido
 
 log = logging.getLogger(__name__)
 
@@ -658,11 +660,17 @@ class VentanaPrincipal(QMainWindow):
             self._set("PUNTERO", f"{sal.puntero[0]:.0f}, {sal.puntero[1]:.0f}  → {obj[0]:.0f}, {obj[1]:.0f}"
                       f"  ({sal.puntero_velocidad:.0f} px/s)")
         else:
-            self._set("PUNTERO", "inactivo")
+            self._set("PUNTERO", "quieto (modo clic)" if est.modo_mouse == MOUSE_CLICK else "inactivo")
         lc = est.clic
-        self._set("CLIC", f"{lc.estado} · puntas a {lc.distancia:.2f} palmas "
-                  f"(juntas < {self.cfg.clic.umbral_cierre:.2f}, separadas > {self.cfg.clic.umbral_apertura:.2f})"
-                  if lc is not None else "—")
+        if lc is None:
+            self._set("CLIC", "—")
+        else:
+            # Diagnóstico ligero: distancia filtrada (cruda), umbral vigente, ruido y último fallo.
+            umbral = f"clic ≤ {lc.umbral:.2f}" if lc.umbral > 0 else "esperando reapertura"
+            fallo = (f" · último fallo: {lc.fallo}"
+                     if lc.fallo and est.t_fotograma - lc.t_fallo < FALLO_VISIBLE_S else "")
+            self._set("CLIC", f"{lc.estado} · puntas {lc.distancia:.2f} ({lc.cruda:.2f} cruda) palmas · "
+                      f"{umbral} · ruido σ {lc.ruido:.3f}{fallo}")
         if sal is not None:
             self._set("SCROLL", f"objetivo {sal.scroll_objetivo:+.1f} · real {sal.scroll_velocidad:+.1f} clics/s"
                       f" · {sal.rueda} · {sal.eventos_s:.0f} ev/s")

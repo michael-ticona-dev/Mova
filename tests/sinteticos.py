@@ -260,9 +260,17 @@ def forma_pinza(separacion: float = 0.0, *, flex_indice=FLEX_INDICE_PINZA, dedos
     para alcanzar ese punto; si no llega, sus falanges se alargan (es una mano
     sintética: lo que importa es dónde quedan las puntas)."""
     F = _forma(dedos, flex_ext=tuple(math.radians(f) for f in flex_indice))
-    afuera = np.array([-0.75, 0.25, 0.60])
-    afuera /= np.linalg.norm(afuera)
-    T = F[8] + 0.05 * afuera + separacion * afuera   # en contacto: las yemas, no el mismo punto
+    T = F[8] + 0.05 * AFUERA + separacion * AFUERA   # en contacto: las yemas, no el mismo punto
+    return pulgar_hasta(F, T)
+
+
+AFUERA = np.array([-0.75, 0.25, 0.60]) / np.linalg.norm([-0.75, 0.25, 0.60])
+
+
+def pulgar_hasta(F: np.ndarray, T: np.ndarray) -> np.ndarray:
+    """Pone en la forma `F` un pulgar (CMC -> MCP -> IP -> punta) cuya punta
+    queda en `T` (palmas). Si no llega, sus falanges se alargan."""
+    F = F.copy()
     c = CMC_PULGAR.copy()
     v = T - c
     L = float(np.linalg.norm(v))
@@ -278,6 +286,14 @@ def forma_pinza(separacion: float = 0.0, *, flex_indice=FLEX_INDICE_PINZA, dedos
     ip = mcp + (T - mcp) * LARGOS_PULGAR[1] / (LARGOS_PULGAR[1] + LARGOS_PULGAR[2])
     F[1:5] = [c, mcp, ip, T]
     return F
+
+
+def forma_pinza_flexionada(flex_indice, punta_pulgar) -> np.ndarray:
+    """Índice con la flexión `flex_indice` (°) y la punta del pulgar en
+    `punta_pulgar(F)` (función de la forma, en palmas): permite juntar las
+    puntas flexionando el índice, el pulgar o los dos."""
+    F = _forma(INDICE, flex_ext=tuple(math.radians(f) for f in flex_indice))
+    return pulgar_hasta(F, np.asarray(punta_pulgar(F), dtype=float))
 
 
 def mano_pinza(separacion: float = 0.0, **kw) -> Mano:

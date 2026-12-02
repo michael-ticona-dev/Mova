@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 from . import clic as pinza
-from .controlador import EstadoMotor
+from .controlador import MOUSE_CLICK, EstadoMotor
 from .deteccion import CONEXIONES, Mano
 
 BLANCO = (245, 245, 245)
@@ -344,11 +344,14 @@ def dibujar_panel(img: np.ndarray, est: EstadoMotor, info) -> None:
         _texto(img, f"{k}:", (x, y), 0.42, GRIS)
         _texto(img, v, (x + 92, y), 0.42, BLANCO, 1)
         y += 19
-    # Estado de cada dedo (P I M A Me) con el color del dedo: relleno = extendido
+    # Estado de cada dedo (P I M A Me) con el color del dedo: relleno = dedo del
+    # gesto reconocido (en el modo clic, pulgar e índice aunque se flexionen);
+    # la barra, la puntuación instantánea de extensión (diagnóstico).
     d = est.estado_dedos
     if hay and d is not None:
         h = img.shape[0]
-        for i, (letra, e, sc) in enumerate(zip(("P", "I", "M", "A", "Me"), d.extendidos, d.puntuacion)):
+        activos = [NOMBRES[i] in est.dedos for i in range(5)]
+        for i, (letra, e, sc) in enumerate(zip(("P", "I", "M", "A", "Me"), activos, d.puntuacion)):
             cx = 22 + i * 34
             c = COLORES_DEDOS[i]
             cv2.circle(img, (cx, h - 46), 11, c if e else COLORES_DOBLADOS[i], -1 if e else 2, cv2.LINE_AA)
@@ -380,10 +383,12 @@ def dibujar_gesto(img: np.ndarray, est: EstadoMotor) -> None:
     if est.mano is None and not est.seguimiento.startswith("PERDIDO"):
         return
     txt = est.clasificacion if est.mano is not None else "SEGUIMIENTO PERDIDO"
-    if est.puntero is not None:
-        txt += " -> PUNTERO"
+    if est.modo_mouse == MOUSE_CLICK:
+        txt += " -> MODO CLIC"
         if est.clic is not None and est.t_fotograma - est.clic.t_clic < DESTELLO_CLIC_S:
-            txt += " + CLIC"
+            txt += ": CLIC"
+    elif est.puntero is not None:
+        txt += " -> MOVER MOUSE"
     elif est.scroll_objetivo:
         txt += " -> SCROLL"
     h, w = img.shape[:2]
@@ -398,7 +403,7 @@ def dibujar_gesto(img: np.ndarray, est: EstadoMotor) -> None:
         _texto(img, f"lectura: {est.gesto_crudo.value}", (x0, y0 + 22), 0.45, GRIS)
 
 
-# Línea entre las puntas del pulgar y del índice mientras hay puntero:
+# Línea entre las puntas del pulgar y del índice en el modo clic:
 # discontinua = sin armar, gris = READY / RELEASED, blanca = PINCH_DETECTED
 # (confirmando), ámbar = clic y PINCH_HELD.
 DESTELLO_CLIC_S = 0.25
@@ -416,9 +421,12 @@ def dibujar_pinza(img: np.ndarray, est: EstadoMotor) -> None:
     color = (ACENTO if reciente or lc.estado == pinza.PINCH_HELD
              else BLANCO if lc.estado == pinza.PINCH_DETECTED else GRIS)
     cv2.line(img, a, b, color, 1 if lc.estado in (pinza.READY, pinza.RELEASED) else 2, cv2.LINE_AA)
+    m = ((a[0] + b[0]) // 2, (a[1] + b[1]) // 2)
     if reciente:
-        m = ((a[0] + b[0]) // 2, (a[1] + b[1]) // 2)
         cv2.circle(img, m, 6 + int(10 * (est.t_fotograma - lc.t_clic) / DESTELLO_CLIC_S), ACENTO, 2, cv2.LINE_AA)
+    # Diagnóstico junto a la pinza: distancia actual / distancia a la que hará clic.
+    _texto(img, f"{lc.distancia:.2f}/{lc.umbral:.2f}" if lc.umbral > 0 else f"{lc.distancia:.2f}",
+           (m[0] + 8, m[1] - 8), 0.4, color)
 
 
 _TRAZO = Trazo()

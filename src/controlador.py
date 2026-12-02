@@ -6,13 +6,28 @@ Estados (EstadoGesto), cada uno dueño exclusivo de sus acciones:
   SIN MANO            nada
   INCIERTO            nada (lectura dudosa, mano tapada o cortada)
   PUÑO — BLOQUEADO    nada; además cancela lo pendiente y para puntero y scroll
-  UN DEDO — PUNTERO   mover el puntero y, juntando índice y pulgar, clic izquierdo
+  UN DEDO — PUNTERO   el mouse, en uno de sus dos modos (ver abajo)
   DOS DEDOS — PESTAÑAS  solo Ctrl+Tab / Ctrl+Shift+Tab (horizontal)
   MANO ABIERTA        workspaces (horizontal) y scroll (vertical)
   PULGAR ARRIBA       solo confirmar
   OTRA POSTURA        nada
 Al final de cada fotograma, cualquier acción que no pertenezca al estado
 actual se descarta (ACCIONES_POR_ESTADO): dos estados nunca actúan a la vez.
+
+Modos del mouse dentro de PUNTERO (excluyentes; uno por fotograma, `modo_mouse`):
+  MOUSE_MOVE      solo el índice (pulgar doblado): el cursor sigue al
+                  landmark 8. No hay clic.
+  MOUSE_CLICK     se entra con índice + pulgar extendidos: el cursor NO se
+                  mueve (queda donde estaba) y solo funciona el clic, que
+                  depende únicamente de la distancia entre las puntas 4 y 8.
+  MOUSE_DISABLED  cualquier otra cosa (otro gesto, puño, pausa, sin activar).
+Dos procesos separados: el MODO lo reconoce modo_clic.py (persistente, con
+histéresis y medidas del pulgar suavizadas) y la PINZA, clic.py. En el modo
+clic, la postura (gestos.postura_de_clic) se sigue leyendo como el puntero
+con cualquier flexión del índice o del pulgar: nunca PUÑO ni INCIERTA por
+juntar las puntas. Al cambiar de modo se reinicia el del modo anterior: al
+entrar en CLIC el cursor se para en el acto; al salir se cancela una pinza
+a medias.
 
 Prioridad de seguridad: PUÑO > todo. Bastan `frames_bloqueo` fotogramas
 seguidos de puño claro para bloquear, sin esperar a la estabilización ni a
@@ -57,7 +72,8 @@ from .configuracion import Configuracion
 from .deteccion import Mano
 from .ejes import LecturaEjes
 from .gestos import (AnalizadorPostura, EstadoDedos, Estabilizador, Gesto, Orientacion,
-                     estimar_orientacion, puno_claro)
+                     NOMBRES_DEDOS, estimar_orientacion, postura_de_clic, puno_claro)
+from .modo_clic import MOUSE_CLICK, MOUSE_DISABLED, MOUSE_MOVE, ModoMouse
 from .movimiento import AnalizadorMovimiento, EstadoMov
 from .puntero import LecturaPuntero, MapeadorPuntero
 from .seleccion import SelectorMano
@@ -106,6 +122,10 @@ ACCIONES_POR_ESTADO: dict[EstadoGesto, frozenset] = {
 }
 
 
+# Modos del mouse (ver la cabecera)
+
+
+
 @dataclass
 class EstadoMotor:
     manos: int = 0
@@ -135,7 +155,8 @@ class EstadoMotor:
     scroll_velocidad: float = 0.0   # |scroll_objetivo| (compatibilidad con la interfaz)
     # Puntero: objetivo en pantalla. Solo en el estado PUNTERO (activado).
     puntero: LecturaPuntero | None = None
-    clic: LecturaClic | None = None  # clic de pinza (solo en el estado PUNTERO)
+    clic: LecturaClic | None = None  # clic de pinza (solo en MOUSE_CLICK)
+    modo_mouse: str = MOUSE_DISABLED  # MOUSE_MOVE | MOUSE_CLICK | MOUSE_DISABLED
     velocidad: float = 0.0          # palmas/s de la mano
     corte_hz: float = 0.0           # frecuencia de corte del filtro de la palma
     ejes: LecturaEjes | None = None  # posición X/Y, desplazamiento y cuadrante
@@ -192,6 +213,7 @@ SCROLL_PERDIDA_S = 0.15
 PUNTERO_PERDIDA_S = 0.15
 
 
+
 def accion_scroll(direccion_mano: str, invertir: bool = False) -> TipoAccion:
     """Mano hacia ARRIBA (Y negativo) -> scroll ABAJO; hacia ABAJO -> scroll ARRIBA.
     `invertir` (config scroll.invertir) da la vuelta a esta relación."""
@@ -220,6 +242,7 @@ class MotorGestos:
         self.puntero = MapeadorPuntero(cfg.puntero, cfg.camara.espejo)
         self.area = area.DetectorArea(cfg.area_control)
         self.clic = DetectorClic(cfg.clic)
+        self.modo = ModoMouse(cfg.clic)          # proceso A: modo del mouse (mover / clic)
         self.pausado = False
         self.descartadas = 0
         self._reiniciar_mano()
@@ -231,6 +254,7 @@ class MotorGestos:
         self.analizador.reiniciar()
         self.puntero.reiniciar()
         self.clic.reiniciar()
+        self.modo.reiniciar()
         self.selector.perder()
         self.area.reiniciar()
         self.armado = False
@@ -305,6 +329,12 @@ class MotorGestos:
         self._perdida_tratada = False
         centro = mano.centro_palma
         crudo, dedos = self.postura.analizar(mano, tamano[1])
+        if (self.modo_mouse == MOUSE_CLICK and crudo in (Gesto.PUNO, Gesto.INCIERTO, Gesto.OTRO)
+                and mano.dentro >= self.postura.visibilidad_minima
+                and postura_de_clic(dedos, cfg.clic.apertura)):
+            # Modo clic: flexionar el índice, el pulgar o los dos para juntar
+            # las puntas sigue siendo la misma postura (nunca puño ni bloqueo).
+            crudo = Gesto.INDICE
         an = self.analizador
 
         # ---- PRIORIDAD 1: puño claro -> bloqueo inmediato (sin esperar a estabilizar)
@@ -339,7 +369,7 @@ class MotorGestos:
         if gesto != self.gesto:
             self._t_divergencia = None
             if self.gesto == Gesto.INDICE:
-                self.puntero.reiniciar()
+                self._cambiar_modo(MOUSE_DISABLED)
             self.gesto = gesto
             self.t_gesto = t
             self.mantenido_emitido = False
@@ -425,19 +455,20 @@ class MotorGestos:
         if estado == EstadoGesto.ABIERTA and v and an.scroll_activo:
             est.scroll_objetivo = rueda_desde_mano(an.velocidad_scroll, cfg.scroll.invertir)
         self._scroll_ultimo = est.scroll_objetivo
-        if estado == EstadoGesto.PUNTERO and activo and g.puntero:
+        # ---- mouse: UN modo por fotograma (movimiento O clic, nunca los dos)
+        modo = self._cambiar_modo(self.modo.decidir(
+            t, estado == EstadoGesto.PUNTERO and activo and g.puntero, dedos), t)
+        est.modo_mouse = modo
+        if modo == MOUSE_MOVE:
+            # Módulo A: el cursor sigue SOLO al landmark 8.
             est.puntero = self.puntero.actualizar(t, mano, tamano)
-        elif self.puntero.objetivo is not None:
-            self.puntero.reiniciar()
-
-        # ---- clic de pinza (módulo B): solo lee las puntas 4 y 8 y emite la
-        # acción; no recibe ni toca el puntero (ya calculado arriba con el 8).
-        if est.puntero is not None and g.clic_pinza:
-            est.clic = self.clic.actualizar(t, dedos.pinza, crudo == Gesto.INDICE, dedos.extendidos[0])
+        elif modo == MOUSE_CLICK and g.clic_pinza:
+            # Módulo B: solo las puntas 4 y 8; el cursor no se mueve (est.puntero
+            # queda en None: la salida lo suelta donde esté).
+            est.clic = self.clic.actualizar(t, dedos.pinza,
+                                            crudo == Gesto.INDICE and dedos.pinza_fiable)
             if est.clic.clic:
                 acciones.append(Accion(TipoAccion.CLIC_IZQUIERDO))
-        elif self.clic.lectura.estado != pinza.INACTIVO:
-            self.clic.reiniciar()
 
         acciones = self._filtrar(estado, acciones)
 
@@ -446,7 +477,10 @@ class MotorGestos:
         est.bloqueado = self.bloqueado
         est.mano = mano
         est.lateralidad = mano.lateralidad.upper()
-        est.dedos = dedos.nombres
+        # En el modo clic se muestra la combinación reconocida (pulgar + índice),
+        # no la extensión instantánea de cada uno (que cambia al pellizcar).
+        est.dedos = (list(NOMBRES_DEDOS[:2]) + [n for n in dedos.nombres if n not in NOMBRES_DEDOS[:2]]
+                     if modo == MOUSE_CLICK else dedos.nombres)
         est.gesto_crudo = crudo
         est.gesto = gesto
         est.movimiento = ejes.etiqueta_direccion(an.direccion)
@@ -479,8 +513,8 @@ class MotorGestos:
             est.fase = "PAUSADO"
         elif not self.armado:
             est.fase = "ACTIVANDO" if gesto in ACTIVOS else "MUESTRA LA MANO ABIERTA"
-        elif est.puntero is not None:
-            est.fase = "PUNTERO"
+        elif modo != MOUSE_DISABLED:
+            est.fase = modo
         elif an.estado == EstadoMov.ESPERANDO_NEUTRAL:
             est.fase = "ESPERANDO NEUTRAL"
         elif an.scroll_activo:
@@ -540,6 +574,25 @@ class MotorGestos:
             return None, "gesto desactivado"
         return tipo, ""
 
+    @property
+    def modo_mouse(self) -> str:
+        return self.modo.modo
+
+    def _cambiar_modo(self, nuevo: str, t: float | None = None) -> str:
+        """Al cambiar de modo se detiene y se olvida lo del modo anterior."""
+        if nuevo != self.modo_mouse:
+            if self.modo_mouse == MOUSE_MOVE:
+                self.puntero.reiniciar()     # sin objetivo: el cursor se para donde está
+            if self.modo_mouse == MOUSE_CLICK:
+                self.clic.reiniciar()        # una pinza a medias nunca termina en clic
+            if (nuevo == MOUSE_CLICK and self.modo_mouse == MOUSE_MOVE and t is not None
+                    and self.modo.via == "pinza"):
+                # Entrada por la pinza directa: esa misma pinza ya cuenta. (Por la
+                # «L», no: el pulgar recogido de antes no es una apertura.)
+                self.clic.preparar(self.modo.referencia(t))
+        self.modo.fijar(nuevo)
+        return nuevo
+
     def _bloquear(self, t: float, acciones: list[Accion]) -> None:
         self.bloqueado = True
         self.armado = False                 # al abrir: volver a activarse
@@ -549,8 +602,7 @@ class MotorGestos:
         self._t_divergencia = None
         self._scroll_ultimo = 0.0
         self.analizador.reanclar()
-        self.puntero.reiniciar()
-        self.clic.reiniciar()
+        self._cambiar_modo(MOUSE_DISABLED)
         acciones.append(Accion(TipoAccion.BLOQUEAR))
 
     def _sin_mano(self, t: float, est: EstadoMotor, acciones: list[Accion]) -> tuple[EstadoMotor, list[Accion]]:
@@ -578,8 +630,10 @@ class MotorGestos:
             est.scroll_objetivo = self._scroll_ultimo
             est.scroll_velocidad = abs(est.scroll_objetivo)
         if (estado == EstadoGesto.PUNTERO and self.armado and self.cfg.gestos.puntero
+                and self.modo_mouse == MOUSE_MOVE
                 and t - self.t_ultima_mano <= PUNTERO_PERDIDA_S and self.puntero.ultima is not None):
             est.puntero = self.puntero.ultima
+        est.modo_mouse = self.modo_mouse
         est.fase = "SEGUIMIENTO PERDIDO"
         est.seguimiento = f"PERDIDO ({(t - self.t_ultima_mano) * 1000:.0f} ms)"
         est.estado = estado
@@ -600,9 +654,11 @@ class MotorGestos:
     def _interpretacion(gesto: Gesto, an: AnalizadorMovimiento, h: bool, v: bool,
                         invertir: bool = False, est: EstadoMotor | None = None) -> str:
         """Qué significaría el movimiento actual (para depuración)."""
-        if est is not None and est.puntero is not None:
+        if est is not None and est.modo_mouse == MOUSE_CLICK:
             if est.clic is not None and est.clic.estado in (pinza.PINCH_DETECTED, pinza.PINCH_HELD):
                 return "CLIC IZQUIERDO"
+            return "MODO CLIC (cursor quieto)"
+        if est is not None and est.puntero is not None:
             return "MOVER PUNTERO"
         if an.scroll_activo and est is not None and est.scroll_objetivo:
             return "SCROLL ARRIBA" if est.scroll_objetivo > 0 else "SCROLL ABAJO"

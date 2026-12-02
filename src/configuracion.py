@@ -199,13 +199,38 @@ class ConfigClic:
     """Clic de pinza: con la postura del puntero, juntar las puntas del índice
     y del pulgar hace UN clic izquierdo. Distancias en longitudes de palma
     (muñeca -> nudillo medio): valen igual con la mano cerca o lejos."""
-    # Histéresis: puntas a menos de `umbral_cierre` = juntas; para volver a
-    # hacer clic hay que separarlas a más de `umbral_apertura`.
-    umbral_cierre: float = 0.30
-    umbral_apertura: float = 0.45
-    confirmacion_ms: int = 30       # juntas al menos este tiempo para hacer clic
-    liberacion_ms: int = 60         # separadas al menos este tiempo para rearmar
-    cooldown_ms: int = 250          # mínimo entre dos clics
+    # Histéresis relativa (ver clic.py): clic cuando la distancia BAJA
+    # `recorrido` desde donde estaba y queda por debajo de `umbral_cierre`
+    # (margen de proximidad: no hace falta que se toquen); rearme cuando SUBE
+    # `recorrido_rearme` desde su mínimo o supera `umbral_apertura`.
+    # `sensibilidad` (1 = valores de abajo) lo ajusta todo con un solo número:
+    # 1,3 = umbral de cierre ×1,3 y recorridos ÷1,3 (más fácil); 0,8 = más
+    # exigente. El detector usa siempre las propiedades `cierre`, `apertura`,
+    # `paso` y `paso_rearme`, que ya la aplican.
+    sensibilidad: float = 1.0
+    umbral_cierre: float = 0.35
+    umbral_apertura: float = 0.50
+    recorrido: float = 0.12
+    recorrido_rearme: float = 0.15
+    confirmacion_ms: int = 0        # cerradas al menos este tiempo (0 = primer fotograma)
+    liberacion_ms: int = 60         # reabiertas al menos este tiempo para rearmar
+    cooldown_ms: int = 200          # mínimo entre dos clics
+
+    @property
+    def cierre(self) -> float:
+        return self.umbral_cierre * self.sensibilidad
+
+    @property
+    def apertura(self) -> float:
+        return self.umbral_apertura + self.cierre - self.umbral_cierre
+
+    @property
+    def paso(self) -> float:
+        return self.recorrido / self.sensibilidad
+
+    @property
+    def paso_rearme(self) -> float:
+        return self.recorrido_rearme / self.sensibilidad
 
 
 @dataclass
@@ -359,6 +384,9 @@ RANGOS: dict[str, tuple[float, float]] = {
     "clic.confirmacion_ms": (0, 500),
     "clic.liberacion_ms": (0, 1000),
     "clic.cooldown_ms": (0, 3000),
+    "clic.recorrido": (0.03, 0.6),
+    "clic.sensibilidad": (0.5, 2.0),
+    "clic.recorrido_rearme": (0.03, 0.6),
     "area_control.x_min": (0.0, 1.0),
     "area_control.x_max": (0.0, 1.0),
     "area_control.y_min": (0.0, 1.0),
